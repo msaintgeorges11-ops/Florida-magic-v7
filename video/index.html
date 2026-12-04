@@ -89,19 +89,15 @@
       <div><input type="radio" name="f" id="f11" value="1:1"><label for="f11"><b>1:1</b><span>Cuadrado<br>Facebook · Insta</span></label></div>
     </div>
     <div class="res">
-      <div><input type="radio" name="q" id="q720" value="720"><label for="q720"><b>720p</b><span id="s720">rápido</span></label></div>
-      <div><input type="radio" name="q" id="q1080" value="1080" checked><label for="q1080"><b>1080p</b><span id="s1080">recomendado</span></label></div>
+      <div><input type="radio" name="q" id="q720" value="720" checked><label for="q720"><b>720p</b><span id="s720">rápido</span></label></div>
+      <div><input type="radio" name="q" id="q1080" value="1080"><label for="q1080"><b>1080p</b><span id="s1080">recomendado</span></label></div>
       <div><input type="radio" name="q" id="q2000" value="2000"><label for="q2000"><b>2K</b><span id="s2000">teléfono potente</span></label></div>
     </div>
-    <label class="info" for="dur" style="display:flex;flex-direction:column;gap:6px">Duración máxima del video
-      <select id="dur">
-        <option value="10">10 segundos</option>
-        <option value="15">15 segundos</option>
-        <option value="20">20 segundos</option>
-        <option value="25">25 segundos</option>
-        <option value="30" selected>30 segundos (máximo)</option>
-      </select>
-    </label>
+    <div class="info">Duración del video</div>
+    <div class="res" id="dur" style="grid-template-columns:repeat(2,1fr)">
+      <div><input type="radio" name="d" id="d10" value="10"><label for="d10"><b>10 s</b><span>corto</span></label></div>
+      <div><input type="radio" name="d" id="d20" value="20" checked><label for="d20"><b>20 s</b><span>recomendado</span></label></div>
+    </div>
     <div class="info" id="durNote"></div>
   </section>
 
@@ -147,7 +143,7 @@ const NAMES = { 720: "720p", 1080: "1080p", 2000: "2K" }, SHORT = { 720: 720, 10
 function dims(f, ql) {
   const sh = SHORT[ql]; let w, h;
   if (f === "9:16") { w = sh; h = Math.round(sh * 16 / 9); } else if (f === "16:9") { w = Math.round(sh * 16 / 9); h = sh; } else { w = h = sh; }
-  return { w, h, s: w / DES[f][0], n: NAMES[ql], f, br: Math.min(18e6, Math.round(5e6 * w * h / (720 * 1280))) };
+  return { w, h, s: w / DES[f][0], n: NAMES[ql], f, br: ql == 720 ? 4e6 : ql == 1080 ? 7e6 : 12e6, fps: ql == 720 ? 30 : 24 };
 }
 const curF = () => document.querySelector("[name=f]:checked").value, curQ = () => document.querySelector("[name=q]:checked").value;
 function syncFmt() {
@@ -166,17 +162,17 @@ function info() { const n = ta.value.length; $("codeInfo").textContent = n ? ta.
 function setCode(v) { ta.value = v; info(); store("code", v); }
 
 setCode(load("code") || getSample("tentaciones"));
-const q0 = load("q"); if (q0 && $("q" + q0)) $("q" + q0).checked = true;
+const q0 = load("q2"); if (q0 && $("q" + q0)) $("q" + q0).checked = true;
 const f0 = load("f"); if (f0) { const el = document.querySelector("[name=f][value='" + f0 + "']"); if (el) el.checked = true; }
-document.querySelectorAll("[name=q]").forEach(r => r.onchange = () => store("q", r.value));
+document.querySelectorAll("[name=q]").forEach(r => r.onchange = () => store("q2", r.value));
 document.querySelectorAll("[name=f]").forEach(r => r.onchange = () => { store("f", r.value); syncFmt(); });
 syncFmt();
-const d0 = load("d"); if (d0 !== null && $("dur").querySelector("[value='" + d0 + "']")) $("dur").value = d0;
+const d0 = load("d2"); if (d0 && $("d" + d0)) $("d" + d0).checked = true;
 const MAXS = 30; /* límite máximo del sitio */
 function fmtT(s) { return s >= 60 ? Math.floor(s / 60) + " min" + (s % 60 ? " " + (s % 60) + " s" : "") : s + " s"; }
-function limit() { const d = +$("dur").value; return Math.min(d || MAXS, MAXS); }
-function durInfo() { $("durNote").textContent = "Se grabará como máximo " + fmtT(limit()) + " en " + NAMES[curQ()] + ". Si tu historia es más larga, se corta ahí."; }
-$("dur").onchange = () => { store("d", $("dur").value); durInfo(); };
+function limit() { const el = document.querySelector("[name=d]:checked"); return Math.min(el ? +el.value : 20, MAXS); }
+function durInfo() { $("durNote").textContent = "Se grabará como máximo " + fmtT(limit()) + " en " + NAMES[curQ()] + ". Si tu historia es más larga, se corta ahí." + (curQ() !== "720" ? " ⚠ Esta calidad es pesada: si el teléfono se traba, usa 720p." : ""); }
+document.querySelectorAll("[name=d]").forEach(r => r.onchange = () => { store("d2", r.value); durInfo(); });
 document.querySelectorAll("[name=q]").forEach(r => r.addEventListener("change", durInfo));
 durInfo();
 ta.addEventListener("input", () => { info(); store("code", ta.value); });
@@ -203,7 +199,7 @@ $("clear").onclick = () => {
 $("loadSample").onclick = () => { setCode(getSample($("sample").value)); resetResult(); say("Ejemplo cargado."); };
 
 /* ---- grabación ---- */
-let cut = false, rec = null, chunks = [], stream, timerI, t0, composeStop = false, wake = null, capTimer, resultBlob, resultName, onMsg;
+let retried = false, cut = false, rec = null, chunks = [], stream, timerI, t0, composeStop = false, wake = null, capTimer, resultBlob, resultName, onMsg;
 function resetResult() { $("result").hidden = true; $("player").removeAttribute("src"); resultBlob = null; }
 function busy(b) { $("make").disabled = b; $("stop").hidden = !b; document.querySelectorAll("button:not(#stop), select").forEach(x => { if (x.id !== "make") x.disabled = b; }); ta.disabled = b; }
 
@@ -224,16 +220,17 @@ async function makeVideo() {
   if (!src) { busy(false); $("ph").hidden = false; return say("No encontré ningún <canvas> en tu código. Esta página graba animaciones hechas con canvas (mira los ejemplos).", 1); }
 
   let vstream, out;
-  if (src.width === q.w && src.height === q.h) vstream = src.captureStream(30);
+  if (src.width === q.w && src.height === q.h) vstream = src.captureStream(q.fps);
   else {
     out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false;
     const draw = () => { if (composeStop) return; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
       const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh); requestAnimationFrame(draw); };
-    draw(); vstream = out.captureStream(30);
+    draw(); vstream = out.captureStream(q.fps);
   }
-  const mime = ["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(m => MediaRecorder.isTypeSupported(m));
+  const px = q.w * q.h, avc = px > 1920 * 1088 ? "avc1.640033" : px > 1280 * 720 ? "avc1.640028" : "avc1.64001f";
+  const mime = ["video/mp4;codecs=" + avc, "video/mp4", "video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].find(m => MediaRecorder.isTypeSupported(m)) || "";
   const ext = /mp4/.test(mime) ? "mp4" : "webm";
-  try { rec = new MediaRecorder(vstream, { mimeType: mime, videoBitsPerSecond: q.br }); }
+  try { rec = new MediaRecorder(vstream, mime ? { mimeType: mime, videoBitsPerSecond: q.br } : { videoBitsPerSecond: q.br }); }
   catch (e) { busy(false); composeStop = true; return say("No se pudo iniciar la grabación en " + q.n + ". Prueba una calidad menor.", 1); }
   chunks = [];
   rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
@@ -242,8 +239,12 @@ async function makeVideo() {
     clearInterval(timerI); clearTimeout(capTimer); composeStop = true; window.removeEventListener("message", onMsg);
     try { wake && wake.release(); } catch (e) {} wake = null;
     busy(false); $("ph").hidden = false;
-    if (!chunks.length) return say("No se grabó nada. Prueba de nuevo o con otra calidad.", 1);
-    resultBlob = new Blob(chunks, { type: mime.split(";")[0] }); resultName = "video-" + q.n + "." + ext;
+    if (!chunks.length) {
+      if (!retried && curQ() !== "720") { retried = true; $("q720").checked = true; store("q2", "720"); durInfo(); say("Tu teléfono no pudo con " + q.n + ". Reintentando en 720p..."); setTimeout(() => $("make").click(), 700); return; }
+      return say("No se grabó nada. Cierra otras apps, usa 720p y prueba de nuevo.", 1);
+    }
+    retried = false;
+    resultBlob = new Blob(chunks, { type: (mime || "video/webm").split(";")[0] }); resultName = "video-" + q.n + "." + ext;
     $("player").src = URL.createObjectURL(resultBlob); $("result").hidden = false;
     $("vInfo").textContent = q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (resultBlob.size / 1048576).toFixed(1) + " MB";
     say(cut ? "¡Video listo! Se cortó en " + fmtT(limit()) + ". Toca Descargar." : "¡Video listo! Toca Descargar."); $("dlVideo").scrollIntoView({ behavior: "smooth", block: "center" });
