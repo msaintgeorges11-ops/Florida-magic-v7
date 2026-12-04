@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#FAF9F5">
 <title>Código a Video · Historia de Hoy</title>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:wght@400;500&display=swap" rel="stylesheet">
 <style>
   /* Tema claro (blanco crema) por defecto; oscuro con [data-theme=dark] */
@@ -88,15 +89,14 @@
       <div><input type="radio" name="f" id="f169" value="16:9"><label for="f169"><b>16:9</b><span>Horizontal<br>YouTube</span></label></div>
       <div><input type="radio" name="f" id="f11" value="1:1"><label for="f11"><b>1:1</b><span>Cuadrado<br>Facebook · Insta</span></label></div>
     </div>
-    <div class="res">
+    <div class="res" style="grid-template-columns:repeat(2,1fr)">
       <div><input type="radio" name="q" id="q720" value="720" checked><label for="q720"><b>720p</b><span id="s720">rápido</span></label></div>
       <div><input type="radio" name="q" id="q1080" value="1080"><label for="q1080"><b>1080p</b><span id="s1080">recomendado</span></label></div>
-      <div><input type="radio" name="q" id="q2000" value="2000"><label for="q2000"><b>2K</b><span id="s2000">teléfono potente</span></label></div>
     </div>
     <div class="info">Duración del video</div>
     <div class="res" id="dur" style="grid-template-columns:repeat(2,1fr)">
-      <div><input type="radio" name="d" id="d10" value="10"><label for="d10"><b>10 s</b><span>corto</span></label></div>
-      <div><input type="radio" name="d" id="d20" value="20" checked><label for="d20"><b>20 s</b><span>recomendado</span></label></div>
+      <div><input type="radio" name="d" id="d10" value="10" checked><label for="d10"><b>10 s</b><span>recomendado</span></label></div>
+      <div><input type="radio" name="d" id="d20" value="20"><label for="d20"><b>20 s</b><span>más pesado</span></label></div>
     </div>
     <div class="info" id="durNote"></div>
   </section>
@@ -148,7 +148,7 @@ function dims(f, ql) {
 const curF = () => document.querySelector("[name=f]:checked").value, curQ = () => document.querySelector("[name=q]:checked").value;
 function syncFmt() {
   const f = curF();
-  [720, 1080, 2000].forEach(q => { const d = dims(f, q); $("s" + q).innerHTML = d.w + "×" + d.h; });
+  [720, 1080].forEach(q => { const d = dims(f, q); $("s" + q).innerHTML = d.w + "×" + d.h; });
   const wide = f === "16:9", css = f.replace(":", "/");
   document.querySelector(".stage").style.cssText = "aspect-ratio:" + css + ";width:" + (wide ? "min(100%,440px)" : f === "1:1" ? "min(300px,80vw)" : "min(240px,62vw)");
   $("player").style.width = wide ? "min(100%,440px)" : f === "1:1" ? "min(300px,80vw)" : "min(240px,62vw)";
@@ -211,7 +211,7 @@ async function makeVideo() {
   resetResult(); busy(true); say("Preparando animación...");
   $("ph").hidden = true;
 
-  const inject = "<script>window.__RS=" + q.s + ";window.__FMT=\"" + q.f + "\";<\/script>";
+  const inject = "<script>window.__RS=1;window.__FMT=\"" + q.f + "\";(function(){var R=window.requestAnimationFrame.bind(window),L=0,I=1000/" + q.fps + "-3;window.requestAnimationFrame=function(cb){return R(function w(t){if(t-L<I){R(w);return}L=t;cb(t)})}})();<\/script>";
   let html = code; html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + inject) : inject + html;
   await new Promise(res => { frame.onload = res; frame.srcdoc = html; });
 
@@ -220,11 +220,53 @@ async function makeVideo() {
   if (!src) { busy(false); $("ph").hidden = false; return say("No encontré ningún <canvas> en tu código. Esta página graba animaciones hechas con canvas (mira los ejemplos).", 1); }
 
   /* siempre se graba desde un canvas propio de esta página (más estable en Android que capturar el del iframe) */
-  const out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false;
-  const draw = () => { if (composeStop) return; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
-    const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh); requestAnimationFrame(draw); };
-  draw(); const vstream = out.captureStream(q.fps);
+  const out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false; frameHook = null;
+  let lastD = 0; const draw = () => { if (composeStop) return; const nw = performance.now(); if (nw - lastD < 1000 / q.fps - 4) return requestAnimationFrame(draw); lastD = nw; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
+    const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh);
+    if (frameHook) frameHook(); requestAnimationFrame(draw); };
+  draw();
 
+  const showResult = (blob, ext) => {
+    resultBlob = blob; resultName = "video-" + q.n + "." + ext;
+    $("player").src = URL.createObjectURL(blob); $("result").hidden = false;
+    $("vInfo").textContent = q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (blob.size / 1048576).toFixed(1) + " MB" + (ext === "webm" ? " · WebM: puede no abrir en WhatsApp/CapCut" : "");
+    say(cut ? "¡Video listo! Se cortó en " + fmtT(limit()) + ". Toca Descargar." : "¡Video listo! Toca Descargar."); $("dlVideo").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  const closeAll = () => { clearInterval(timerI); clearTimeout(capTimer); composeStop = true; frameHook = null; window.removeEventListener("message", onMsg); try { wake && wake.release(); } catch (e) {} wake = null; };
+
+  /* ---- Método A: WebCodecs + MP4 real (abre en WhatsApp, CapCut, galería) ---- */
+  let wcCfg = null;
+  if (!noWC && window.VideoEncoder && window.VideoFrame && window.Mp4Muxer) {
+    const pxx = q.w * q.h, lv = pxx > 1920 * 1088 ? "33" : pxx > 1280 * 720 ? "28" : "1f";
+    for (const codec of ["avc1.6400" + lv, "avc1.4d00" + lv, "avc1.4200" + lv]) {
+      try { const r = await VideoEncoder.isConfigSupported({ codec, width: q.w, height: q.h, bitrate: q.br, framerate: q.fps }); if (r && r.supported) { wcCfg = r.config; break; } } catch (e) {}
+    }
+  }
+  if (wcCfg) {
+    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: q.w, height: q.h }, fastStart: "in-memory" });
+    let failed = false, n = 0, tFirst = null, lastT = -1e9;
+    const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: () => { failed = true; if (rec && rec.state !== "inactive") rec.stop(); } });
+    enc.configure(wcCfg);
+    frameHook = () => {
+      if (failed || enc.state !== "configured") return;
+      const now = performance.now(); if (now - lastT < 1000 / q.fps - 4 || enc.encodeQueueSize > 6) return;
+      if (tFirst === null) tFirst = now; lastT = now;
+      const f = new VideoFrame(out, { timestamp: Math.round((now - tFirst) * 1000) });
+      enc.encode(f, { keyFrame: n++ % (q.fps * 2) === 0 }); f.close();
+    };
+    rec = { state: "recording", stop() {
+      if (this.state === "inactive") return; this.state = "inactive"; closeAll(); say("Guardando video...");
+      (async () => {
+        try {
+          if (failed || !n) throw new Error("wc");
+          await enc.flush(); enc.close(); muxer.finalize();
+          const blob = new Blob([muxer.target.buffer], { type: "video/mp4" }); busy(false); $("ph").hidden = false; showResult(blob, "mp4");
+        } catch (e) { busy(false); $("ph").hidden = false; noWC = true; say("Probando otro método de grabación..."); setTimeout(go, 500); }
+      })();
+    } };
+  } else {
+  /* ---- Método B: MediaRecorder (respaldo; puede dar WebM) ---- */
+  const vstream = out.captureStream(q.fps);
   const px = q.w * q.h, avc = px > 1920 * 1088 ? "avc1.640033" : px > 1280 * 720 ? "avc1.640028" : "avc1.64001f";
   const cands = ["video/mp4;codecs=" + avc, "video/mp4", "video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].filter(m => MediaRecorder.isTypeSupported(m)); cands.push("");
   const mime = cands[Math.min(mimeIdx, cands.length - 1)], last = mimeIdx >= cands.length - 1;
@@ -239,30 +281,28 @@ async function makeVideo() {
   rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
   rec.onerror = () => { if (rec.state !== "inactive") try { rec.stop(); } catch (e) {} };
   rec.onstop = () => {
-    clearInterval(timerI); clearTimeout(capTimer); clearTimeout(probeT); composeStop = true; window.removeEventListener("message", onMsg);
-    try { wake && wake.release(); } catch (e) {} wake = null;
-    busy(false); $("ph").hidden = false;
+    clearTimeout(probeT); closeAll(); busy(false); $("ph").hidden = false;
     if (!chunks.length || (probeFail && !last)) {
       triedList.push(mime || "auto");
       if (!last) { mimeIdx++; say("Probando otro formato de video..."); return setTimeout(go, 500); }
       return say("No se grabó nada (probé: " + triedList.join(", ") + "). Cierra otras apps y prueba de nuevo.", 1);
     }
-    resultBlob = new Blob(chunks, { type: (mime || "video/webm").split(";")[0] }); resultName = "video-" + q.n + "." + ext;
-    $("player").src = URL.createObjectURL(resultBlob); $("result").hidden = false;
-    $("vInfo").textContent = q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (resultBlob.size / 1048576).toFixed(1) + " MB";
-    say(cut ? "¡Video listo! Se cortó en " + fmtT(limit()) + ". Toca Descargar." : "¡Video listo! Toca Descargar."); $("dlVideo").scrollIntoView({ behavior: "smooth", block: "center" });
+    showResult(new Blob(chunks, { type: (mime || "video/webm").split(";")[0] }), ext);
   };
+  rec.start(1000);
+  probeT = setTimeout(() => { if (rec && rec.state !== "inactive" && !chunks.length) { probeFail = true; rec.stop(); } }, 5000);
+  }
+
   try { wake = await navigator.wakeLock.request("screen"); } catch (e) {}
   onMsg = e => { if (e.data && e.data.type === "studio-done" && e.source === frame.contentWindow) setTimeout(() => rec && rec.state !== "inactive" && rec.stop(), 900); };
   window.addEventListener("message", onMsg);
-  rec.start(1000); t0 = Date.now();
+  t0 = Date.now();
   timerI = setInterval(() => say("● Grabando " + q.n + "... " + Math.floor((Date.now() - t0) / 1000) + " s"), 500);
   cut = false; capTimer = setTimeout(() => { if (rec && rec.state !== "inactive") { cut = true; rec.stop(); } }, limit() * 1000);
-  probeT = setTimeout(() => { if (rec && rec.state !== "inactive" && !chunks.length) { probeFail = true; rec.stop(); } }, 5000);
 }
-let mimeIdx = 0, triedList = [];
+let mimeIdx = 0, triedList = [], noWC = false, frameHook = null;
 const go = () => makeVideo().catch(e => { busy(false); say("Error: " + e.message, 1); });
-$("make").onclick = () => { mimeIdx = 0; triedList = []; go(); };
+$("make").onclick = () => { mimeIdx = 0; triedList = []; noWC = false; go(); };
 $("stop").onclick = () => { if (rec && rec.state !== "inactive") rec.stop(); };
 $("dlVideo").onclick = () => resultBlob && download(resultBlob, resultName);
 info();
