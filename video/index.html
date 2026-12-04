@@ -219,31 +219,34 @@ async function makeVideo() {
   for (let i = 0; i < 50 && !src; i++) { try { src = frame.contentDocument.querySelector("canvas"); } catch (e) {} if (!src) await new Promise(r => setTimeout(r, 100)); }
   if (!src) { busy(false); $("ph").hidden = false; return say("No encontré ningún <canvas> en tu código. Esta página graba animaciones hechas con canvas (mira los ejemplos).", 1); }
 
-  let vstream, out;
-  if (src.width === q.w && src.height === q.h) vstream = src.captureStream(q.fps);
-  else {
-    out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false;
-    const draw = () => { if (composeStop) return; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
-      const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh); requestAnimationFrame(draw); };
-    draw(); vstream = out.captureStream(q.fps);
-  }
+  /* siempre se graba desde un canvas propio de esta página (más estable en Android que capturar el del iframe) */
+  const out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false;
+  const draw = () => { if (composeStop) return; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
+    const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh); requestAnimationFrame(draw); };
+  draw(); const vstream = out.captureStream(q.fps);
+
   const px = q.w * q.h, avc = px > 1920 * 1088 ? "avc1.640033" : px > 1280 * 720 ? "avc1.640028" : "avc1.64001f";
-  const mime = ["video/mp4;codecs=" + avc, "video/mp4", "video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].find(m => MediaRecorder.isTypeSupported(m)) || "";
+  const cands = ["video/mp4;codecs=" + avc, "video/mp4", "video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].filter(m => MediaRecorder.isTypeSupported(m)); cands.push("");
+  const mime = cands[Math.min(mimeIdx, cands.length - 1)], last = mimeIdx >= cands.length - 1;
   const ext = /mp4/.test(mime) ? "mp4" : "webm";
   try { rec = new MediaRecorder(vstream, mime ? { mimeType: mime, videoBitsPerSecond: q.br } : { videoBitsPerSecond: q.br }); }
-  catch (e) { busy(false); composeStop = true; return say("No se pudo iniciar la grabación en " + q.n + ". Prueba una calidad menor.", 1); }
-  chunks = [];
+  catch (e) {
+    composeStop = true; triedList.push((mime || "auto") + " (error)");
+    if (!last) { mimeIdx++; return setTimeout(go, 300); }
+    busy(false); $("ph").hidden = false; return say("Este teléfono no pudo iniciar la grabación (probé: " + triedList.join(", ") + ").", 1);
+  }
+  chunks = []; let probeFail = false, probeT;
   rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
-  rec.onerror = () => say("Error al grabar. Prueba una calidad menor.", 1);
+  rec.onerror = () => { if (rec.state !== "inactive") try { rec.stop(); } catch (e) {} };
   rec.onstop = () => {
-    clearInterval(timerI); clearTimeout(capTimer); composeStop = true; window.removeEventListener("message", onMsg);
+    clearInterval(timerI); clearTimeout(capTimer); clearTimeout(probeT); composeStop = true; window.removeEventListener("message", onMsg);
     try { wake && wake.release(); } catch (e) {} wake = null;
     busy(false); $("ph").hidden = false;
-    if (!chunks.length) {
-      if (!retried && curQ() !== "720") { retried = true; $("q720").checked = true; store("q2", "720"); durInfo(); say("Tu teléfono no pudo con " + q.n + ". Reintentando en 720p..."); setTimeout(() => $("make").click(), 700); return; }
-      return say("No se grabó nada. Cierra otras apps, usa 720p y prueba de nuevo.", 1);
+    if (!chunks.length || (probeFail && !last)) {
+      triedList.push(mime || "auto");
+      if (!last) { mimeIdx++; say("Probando otro formato de video..."); return setTimeout(go, 500); }
+      return say("No se grabó nada (probé: " + triedList.join(", ") + "). Cierra otras apps y prueba de nuevo.", 1);
     }
-    retried = false;
     resultBlob = new Blob(chunks, { type: (mime || "video/webm").split(";")[0] }); resultName = "video-" + q.n + "." + ext;
     $("player").src = URL.createObjectURL(resultBlob); $("result").hidden = false;
     $("vInfo").textContent = q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (resultBlob.size / 1048576).toFixed(1) + " MB";
@@ -255,8 +258,11 @@ async function makeVideo() {
   rec.start(1000); t0 = Date.now();
   timerI = setInterval(() => say("● Grabando " + q.n + "... " + Math.floor((Date.now() - t0) / 1000) + " s"), 500);
   cut = false; capTimer = setTimeout(() => { if (rec && rec.state !== "inactive") { cut = true; rec.stop(); } }, limit() * 1000);
+  probeT = setTimeout(() => { if (rec && rec.state !== "inactive" && !chunks.length) { probeFail = true; rec.stop(); } }, 5000);
 }
-$("make").onclick = () => makeVideo().catch(e => { busy(false); say("Error: " + e.message, 1); });
+let mimeIdx = 0, triedList = [];
+const go = () => makeVideo().catch(e => { busy(false); say("Error: " + e.message, 1); });
+$("make").onclick = () => { mimeIdx = 0; triedList = []; go(); };
 $("stop").onclick = () => { if (rec && rec.state !== "inactive") rec.stop(); };
 $("dlVideo").onclick = () => resultBlob && download(resultBlob, resultName);
 info();
