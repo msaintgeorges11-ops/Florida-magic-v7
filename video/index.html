@@ -221,26 +221,28 @@ async function makeVideo() {
 
   /* siempre se graba desde un canvas propio de esta página (más estable en Android que capturar el del iframe) */
   const out = document.createElement("canvas"); out.width = q.w; out.height = q.h; const o = out.getContext("2d"); composeStop = false; frameHook = null;
-  let lastD = 0; const draw = () => { if (composeStop) return; const nw = performance.now(); if (nw - lastD < 1000 / q.fps - 4) return requestAnimationFrame(draw); lastD = nw; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
+  let lastD = 0; const draw = () => { if (composeStop) return; const nw = performance.now(); if (nw - lastD < 1000 / q.fps - 4) return requestAnimationFrame(draw); lastD = nw; drawn++; o.fillStyle = "#000"; o.fillRect(0, 0, q.w, q.h);
     const k = Math.min(q.w / src.width, q.h / src.height), dw = src.width * k, dh = src.height * k; o.drawImage(src, (q.w - dw) / 2, (q.h - dh) / 2, dw, dh);
     if (frameHook) frameHook(); requestAnimationFrame(draw); };
-  draw();
+  drawn = 0; draw();
 
   const showResult = (blob, ext) => {
     resultBlob = blob; resultName = "video-" + q.n + "." + ext;
     $("player").src = URL.createObjectURL(blob); $("result").hidden = false;
-    $("vInfo").textContent = q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (blob.size / 1048576).toFixed(1) + " MB" + (ext === "webm" ? " · WebM: puede no abrir en WhatsApp/CapCut" : "");
+    const secs = (Date.now() - t0) / 1000; $("vInfo").textContent = "Grabó " + secs.toFixed(1) + " s reales · ~" + Math.round(drawn / Math.max(1, secs)) + " fps · parada: " + (stopWhy || "?") + " · " + q.f + " · " + q.n + " · " + q.w + "×" + q.h + " · " + ext.toUpperCase() + " · " + (blob.size / 1048576).toFixed(1) + " MB" + (ext === "webm" ? " · WebM: no abre en WhatsApp/CapCut" + (whyWC ? " · Motivo: " + whyWC : "") : "");
     say(cut ? "¡Video listo! Se cortó en " + fmtT(limit()) + ". Toca Descargar." : "¡Video listo! Toca Descargar."); $("dlVideo").scrollIntoView({ behavior: "smooth", block: "center" });
   };
   const closeAll = () => { clearInterval(timerI); clearTimeout(capTimer); composeStop = true; frameHook = null; window.removeEventListener("message", onMsg); try { wake && wake.release(); } catch (e) {} wake = null; };
 
   /* ---- Método A: WebCodecs + MP4 real (abre en WhatsApp, CapCut, galería) ---- */
   let wcCfg = null;
+  whyWC = noWC ? "el método MP4 falló al grabar" : !window.VideoEncoder ? "este Chrome no tiene VideoEncoder" : !window.Mp4Muxer ? "no cargó la librería MP4 (internet)" : "";
   if (!noWC && window.VideoEncoder && window.VideoFrame && window.Mp4Muxer) {
     const pxx = q.w * q.h, lv = pxx > 1920 * 1088 ? "33" : pxx > 1280 * 720 ? "28" : "1f";
     for (const codec of ["avc1.6400" + lv, "avc1.4d00" + lv, "avc1.4200" + lv]) {
       try { const r = await VideoEncoder.isConfigSupported({ codec, width: q.w, height: q.h, bitrate: q.br, framerate: q.fps }); if (r && r.supported) { wcCfg = r.config; break; } } catch (e) {}
     }
+    if (!wcCfg) whyWC = "este teléfono no tiene codificador H.264";
   }
   if (wcCfg) {
     const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: q.w, height: q.h }, fastStart: "in-memory" });
@@ -277,9 +279,9 @@ async function makeVideo() {
     if (!last) { mimeIdx++; return setTimeout(go, 300); }
     busy(false); $("ph").hidden = false; return say("Este teléfono no pudo iniciar la grabación (probé: " + triedList.join(", ") + ").", 1);
   }
-  chunks = []; let probeFail = false, probeT;
+  chunks = []; drawn = 0; let probeFail = false, probeT;
   rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
-  rec.onerror = () => { if (rec.state !== "inactive") try { rec.stop(); } catch (e) {} };
+  rec.onerror = ev => { stopWhy = "error del grabador" + (ev && ev.error ? " (" + ev.error.name + ")" : ""); if (rec.state !== "inactive") try { rec.stop(); } catch (e) {} };
   rec.onstop = () => {
     clearTimeout(probeT); closeAll(); busy(false); $("ph").hidden = false;
     if (!chunks.length || (probeFail && !last)) {
@@ -294,16 +296,16 @@ async function makeVideo() {
   }
 
   try { wake = await navigator.wakeLock.request("screen"); } catch (e) {}
-  onMsg = e => { if (e.data && e.data.type === "studio-done" && e.source === frame.contentWindow) setTimeout(() => rec && rec.state !== "inactive" && rec.stop(), 900); };
+  onMsg = e => { if (e.data && e.data.type === "studio-done" && e.source === frame.contentWindow) setTimeout(() => { if (rec && rec.state !== "inactive") { stopWhy = "la historia terminó"; rec.stop(); } }, 900); };
   window.addEventListener("message", onMsg);
-  t0 = Date.now();
+  stopWhy = ""; t0 = Date.now();
   timerI = setInterval(() => say("● Grabando " + q.n + "... " + Math.floor((Date.now() - t0) / 1000) + " s"), 500);
-  cut = false; capTimer = setTimeout(() => { if (rec && rec.state !== "inactive") { cut = true; rec.stop(); } }, limit() * 1000);
+  cut = false; capTimer = setTimeout(() => { if (rec && rec.state !== "inactive") { cut = true; stopWhy = "límite de tiempo"; rec.stop(); } }, limit() * 1000);
 }
-let mimeIdx = 0, triedList = [], noWC = false, frameHook = null;
+let stopWhy = "", drawn = 0, mimeIdx = 0, triedList = [], noWC = false, frameHook = null, whyWC = "";
 const go = () => makeVideo().catch(e => { busy(false); say("Error: " + e.message, 1); });
 $("make").onclick = () => { mimeIdx = 0; triedList = []; noWC = false; go(); };
-$("stop").onclick = () => { if (rec && rec.state !== "inactive") rec.stop(); };
+$("stop").onclick = () => { stopWhy = "botón detener"; if (rec && rec.state !== "inactive") rec.stop(); };
 $("dlVideo").onclick = () => resultBlob && download(resultBlob, resultName);
 info();
 </script>
