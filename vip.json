@@ -1,5 +1,5 @@
 [
+  {"date": "08 DIC. 2026", "session": "NOCHE", "numbers": "658 73", "color": "red", "highlight": {"text": "658", "color": "green"}},
   {"date": "28 NOV. 2026", "session": "NOCHE", "numbers": "117 03", "color": "red", "highlight": {"text": "117 03", "color": "green"}},
-  {"date": "16 NOV. 2026", "session": "NOCHE", "numbers": "109 99", "color": "red", "highlight": {"text": "09 99", "color": "green"}},
-  {"date": "10 NOV. 2026", "session": "NOCHE", "numbers": "488 22", "color": "red", "highlight": {"text": "488", "color": "green"}}
+  {"date": "16 NOV. 2026", "session": "NOCHE", "numbers": "109 99", "color": "red", "highlight": {"text": "09 99", "color": "green"}}
 ]
